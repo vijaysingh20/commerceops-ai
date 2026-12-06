@@ -2,7 +2,7 @@ from typing import TypedDict
 from langgraph.graph import StateGraph, START, END
 
 
-class SupportState(StateGraph):
+class SupportState(TypedDict):
     query: str
     category: str
     response: str
@@ -13,14 +13,27 @@ def classify_node(state: SupportState) -> dict:
 
     query = state["query"].lower()
 
-    if "refund" in query:
-        category = "refund"
-    elif "product" in query:
-        category = "product"
-    elif "unauthorized" in query:
+    if any(word in query for word in [
+        "unauthorized", "fraud", "suspicious"
+    ]):
         category = "fraud"
-    elif "delivery" in query:
+
+    elif any(word in query for word in [
+        "refund", "money back", "reimbursement"
+    ]):
+        category = "refund"
+
+    elif any(word in query for word in [
+        "damaged", "broken", "product", "defective"
+    ]):
+        category = "product"
+
+    elif any(word in query for word in [
+        "delivery", "shipping", "courier",
+        "package", "tracking"
+    ]):
         category = "shipping"
+
     else:
         category = "unknown"
 
@@ -38,11 +51,13 @@ def response_node(state: SupportState) -> dict:
 
 
 def validate_node(state: SupportState) -> dict:
+    print("Executing validate_node")
+
     query = state["query"]
 
     if query.strip() == "":
         raise ValueError("Query must not be empty")
-    return
+    return {}
 
 builder = StateGraph(SupportState)
 
@@ -59,11 +74,27 @@ graph = builder.compile()
 
 
 if __name__ == "__main__":
-    result = graph.invoke({
-        "query": "The courier says my package arrived, but I never received it. I need my money back.",
-        "category": "",
-        "response": ""
-    })
 
-    print("\nFinal state:")
-    print(result)
+    test_cases = [
+        ("Where is my delivery?", "shipping"),
+        ("I want my money back", "refund"),
+        ("My product is damaged", "product"),
+        ("Someone placed an unauthorized order", "fraud"),
+        ("What is the weather today?", "unknown"),
+    ]
+
+    for query, expected in test_cases:
+
+        result = graph.invoke({
+            "query": query,
+            "category": "",
+            "response": ""
+        })
+
+        actual = result["category"]
+
+        assert actual == expected, (
+            f"Expected {expected}, got {actual}"
+        )
+
+        print(f"PASS: {query} -> {actual}")
