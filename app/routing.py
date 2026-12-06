@@ -8,9 +8,18 @@ from pydantic import BaseModel, Field
 from langchain_openai import ChatOpenAI
 from langchain_core.messages import (
     SystemMessage,
-    HumanMessage
+    HumanMessage,
+    ToolMessage
 )
 from langgraph.graph import StateGraph, START, END
+from langgraph.graph import MessagesState
+
+from langgraph.prebuilt import (
+    ToolNode,
+    tools_condition
+)
+
+from app.tools import TOOLS
 
 
 load_dotenv()
@@ -26,7 +35,7 @@ Category = Literal[
 ]
 
 # Graph State
-class SupportState(TypedDict):
+class SupportState(MessagesState):
     query: str
     category: NotRequired[Category]
     response: NotRequired[str]
@@ -47,6 +56,8 @@ llm = ChatOpenAI(
 classifier_llm = llm.with_structured_output(
     Classification
 )
+
+agent_llm = llm.bind_tools(TOOLS)
 
 
 # Classification instructions
@@ -120,21 +131,27 @@ def shipping_handler(state: SupportState) -> dict:
     print("[NODE] shipping_handler")
 
     return {
-        "response": "Shipping specialist assigned."
+        "messages": [
+            HumanMessage(content=state["query"])
+        ]
     }
 
 def refund_handler(state: SupportState) -> dict:
     print("[NODE] refund_handler")
 
     return {
-        "response": "Refund specialist assigned."
+        "messages": [
+            HumanMessage(content=state["query"])
+        ]
     }
 
 def product_handler(state: SupportState) -> dict:
     print("[NODE] product_handler")
 
     return {
-        "response": "Product specialist assigned."
+        "messages": [
+            HumanMessage(content=state["query"])
+        ]
     }
 
 def fraud_handler(state: SupportState) -> dict:
@@ -154,6 +171,61 @@ def unknown_handler(state: SupportState) -> dict:
         )
     }
 
+
+AGENT_PROMPT = """
+You are a CommerceOps AI support specialist.
+
+Rules:
+- Use get_order_details for specific order questions.
+- Use search_policy for company policy questions.
+- Ask for an order ID if one is required but missing.
+- Never invent order IDs or order information.
+- If an order does not exist, say no.
+- Do not claim a refund has been processed.
+- Explain missing information and uncertainity.
+- Answer only ecommerce-related questions.
+"""
+
+
+def agent_node(state: SupportState) -> dict:
+    print("[NODE] agent")
+
+    system_message = SystemMessage(
+        content=(
+            AGENT_PROMPT
+            + f"\nAssigned category: {state['category']}"
+        )
+    )
+
+    messages = [
+        system_message,
+        *state["messages"]
+    ]
+
+    response = agent_llm.invoke(messages)
+
+    if response.tool_calls:
+        print("[AGENT] Requested tool calls:")
+
+        for call in response.tool_calls:
+            print(call)
+    else:
+        print("[AGENT] Generated final response")
+
+    return {
+        "messages": [response]
+    }
+
+
+def finalize_node(state: SupportState) -> dict:
+    print("[NODE finalize")
+
+    last_message = state["messages"][-1]
+
+    return {
+        "response": last_message.text
+    }
+
 # Build the graph
 builder = StateGraph(SupportState)
 
@@ -165,6 +237,10 @@ builder.add_node("refund_handler", refund_handler)
 builder.add_node("product_handler", product_handler)
 builder.add_node("fraud_handler", fraud_handler)
 builder.add_node("unknown_handler", unknown_handler)
+
+builder.add_node("agent", agent_node)
+builder.add_node("tools", ToolNode(TOOLS))
+builder.add_node("finalize", finalize_node)
 
 builder.add_edge(START, "validate")
 builder.add_edge("validate", "classify")
@@ -181,11 +257,23 @@ builder.add_conditional_edges(
     }
 )
 
-builder.add_edge("shipping_handler", END)
-builder.add_edge("refund_handler", END)
-builder.add_edge("product_handler", END)
+builder.add_edge("shipping_handler", "agent")
+builder.add_edge("refund_handler", "agent")
+builder.add_edge("product_handler", "agent")
 builder.add_edge("fraud_handler", END)
 builder.add_edge("unknown_handler", END)
+
+builder.add_conditional_edges(
+    "agent",
+    tools_condition,
+    {
+        "tools": "tools",
+        END: "finalize"
+    }
+)
+
+builder.add_edge("tools", "agent")
+builder.add_edge("finalize", END)
 
 graph = builder.compile()
 
@@ -195,29 +283,33 @@ if __name__ == "__main__":
     # query = input("Enter customer query: ")
 
     queries = [
-        ("Where is my delivery?", "shipping"),
-        ("The courier hasn't arrived yet.", "shipping"),
-        ("I need my money back.", "refund"),
-        ("The headphones arrived broken.", "product"),
-        ("Can I claim a warranty?", "product"),
-        ("Someone used my card to place an order.", "fraud"),
-        ("I don't want a refund. Just deliver my order.", "shipping"),
-        ("I want a refund for an unauthorized purchase.", "fraud"),
-        ("Who is the prime minister?", "unknown"),
-        ("The courier says my package arrived, but I never received it. I need my money back.", "refund")
+        # "Where is ORD-1002?",
+        # "What is your refund policy?",
+        # "What is the status of ORD-1004 and can I get a refund?",
+        # "Where is ORD-9999?",
+        # "Where is my order?",
+        # "I don't want a refund, just tell me where ORD-1002 is.",
+        # "Who is the prime minister?",
+        "Is the Wireless Mouse currently in stock?"
     ]
-    correct_predictions = 0
-    for query, expected in queries:
-        result = graph.invoke({
-            "query": query
-        })
 
-        print("\nFinal state:")
-        print(result)
+    total_tool_executions = 0
+    for query in queries:
+        result = graph.invoke(
+            {"query": query},
+            config={"recursion_limit": 12}
+        )
 
-        if result['category'] == expected:
-            correct_predictions += 1
+        print("\nFinal answer:")
+        print(result["response"])
 
-    print("Correct Predictions: ", correct_predictions)
-    print("Total Predictions: ", len(queries))
-    print(f"Accuracy: {(correct_predictions / len(queries))*100}%")
+        print("\nMessage history:")
+
+        for message in result.get("messages", []):
+            if isinstance(message, ToolMessage):
+                total_tool_executions += 1
+
+            print(type(message).__name__)
+            print(message.content)
+
+    print("tool_calls", total_tool_executions)
