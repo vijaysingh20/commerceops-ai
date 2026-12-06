@@ -1,195 +1,187 @@
 # CommerceOps AI
 
-A multi-agent e-commerce order support platform being developed incrementally with Python, LangGraph and LangChain for Phase 3 of the AI Engineering Masters Program.
+A multi-agent e-commerce order support platform, built step by step with Python, LangGraph and LangChain for Phase 3 of the AI Engineering Masters Program.
 
-**Domain:** E-Commerce Order Support Agent  
-**Current milestone:** Stage 2 — Tool binding and agent tool execution (product lookup match still to verify)  
-**Status:** Local development; not deployed. All business data is synthetic, and tools are read-only.
+| | |
+| --- | --- |
+| **Domain** | E-commerce order support agent |
+| **Current milestone** | Stage 3: controlled ReAct loop with circuit breakers |
 
 ## Overview
 
-CommerceOps AI is designed to classify customer support requests, retrieve order and product information, consult mock support policies and provide grounded responses. Later milestones will introduce specialist agents, durable conversation state, security guardrails, human-approved mock refunds and checkpoint forensics.
+CommerceOps AI classifies customer support requests, looks up orders, products and mock support policies, and answers from what it found. Later stages add specialist subagents, durable state, guardrails, human-approved mock refunds and checkpoint forensics.
 
-The project focuses on learning agent orchestration and production control patterns, not on building an online store or integrating real payment systems.
 
 ## Current capabilities
 
-- Typed graph state, input validation and sequential execution.
-- LLM-based classification into `shipping`, `refund`, `product`, `fraud` or `unknown`, using Pydantic structured output.
-- Conditional routing to category-specific handlers.
-- Shared tool-enabled agent for shipping, refund and product queries; fraud remains a stub and unknown requests receive an out-of-domain response.
-- Three read-only tools: `get_order_details`, `search_policy` and `get_product_details`.
-- Tool-call execution using LangGraph `ToolNode`, with message history managed by `MessagesState` and its message reducer.
-- Graph streaming experiments using `updates` and `values` modes.
-- Preliminary classification evaluation and recorded tool-result counting.
+- **Validation and typed state.** `SupportState` extends `MessagesState` and adds the query, category, response and loop-control fields.
+- **LLM classification.** Each query is sorted into `shipping`, `refund`, `product`, `fraud` or `unknown`, using Pydantic structured output.
+- **Conditional routing.** Shipping, refund, product and fraud queries go to a shared tool-enabled agent. Unknown queries get an out-of-domain reply.
+- **Four read-only tools**, run through LangGraph's `ToolNode` (see [Tools](#tools)).
+- **Controlled ReAct loop (Stage 3)** with two circuit breakers:
+  - **Iteration limit.** The agent stops after `MAX_ITERATIONS` (default 4) model turns.
+  - **Duplicate-call detection.** Each tool call gets a SHA-256 fingerprint of its tool name and arguments, with keys sorted, so call IDs and key order don't change it. A repeated fingerprint stops the loop.
+  - A tripped breaker records a `stop_reason` and sends the request to an `escalate` node, which hands off to a human instead of guessing.
+- **Unit tests** for the tools, the fingerprinting and the agent loop, using mocked LLMs so no API calls are made.
 
-## Architecture (current)
+## Architecture
 
 ```mermaid
 flowchart TD
-    S([START]) --> V[Validate query]
-    V --> C[LLM classifier]
-    C -->|shipping| SH[Shipping handler]
-    C -->|refund| RH[Refund handler]
-    C -->|product| PH[Product handler]
-    C -->|fraud| FH[Fraud stub]
-    C -->|unknown| UH[Unknown handler]
-    SH --> A[Shared tool-enabled agent]
-    RH --> A
-    PH --> A
-    A -->|Tool calls requested| T[ToolNode]
+    S([START]) --> V[validate]
+    V --> C[classify<br/>LLM structured output]
+    C -->|shipping| SH[shipping_handler]
+    C -->|refund| RH[refund_handler]
+    C -->|product| PH[product_handler]
+    C -->|fraud| FH[fraud_handler]
+    C -->|unknown| UH[unknown_handler]
+    SH & RH & PH & FH --> A[agent<br/>iteration + duplicate checks]
+    A -->|tool calls| T[ToolNode]
     T --> A
-    A -->|No tool calls| F[Finalize response]
+    A -->|no tool calls| F[finalize]
+    A -->|stop_reason set| X[escalate]
     F --> E([END])
-    FH --> E
+    X --> E
     UH --> E
 ```
 
-The model chooses a category and can request tools. Application code controls routing and executes the requested Python functions. Tool results are added to message history and passed back to the model. The agent and tools form a cycle; custom iteration and duplicate-call safeguards are planned for Stage 3.
+The model picks the category and asks for tools. Application code owns the routing, runs the tools and enforces the loop limits. Tool results go back into the message history for the next agent turn.
 
-### Technology stack
+| Stop reason | Trigger | Outcome |
+| --- | --- | --- |
+| `None` | Model answers without tool calls | `finalize` returns the model's answer |
+| `max_iterations` | `iterations >= MAX_ITERATIONS` | `escalate` returns a hand-off message |
+| `duplicate_tool_call` | A tool call repeats an earlier fingerprint | `escalate` returns a hand-off message |
 
-| Technology | Purpose |
-| --- | --- |
-| Python (3.11+ recommended) | Application logic and type annotations |
-| LangGraph | Stateful graph execution, conditional routing and tool orchestration |
-| LangChain / LangChain Core | Model interfaces, messages and tool definitions |
-| OpenAI via `langchain-openai` | Configurable LLM for classification and tool selection |
-| Pydantic | Runtime validation of structured model output |
-| python-dotenv | Local environment configuration |
-| Git | Incremental development and version control |
-| Python dictionaries | Synthetic order, policy and product data |
+LangGraph's `recursion_limit` (30 in `__main__`) is a second safety net if the custom breakers fail.
+
+## Tools
+
+| Tool | Input | Returns |
+| --- | --- | --- |
+| `get_order_details` | `order_id` (case-insensitive) | Status, product, amount, payment status, or `found: False` |
+| `search_policy` | `topic`: shipping / refund / product / fraud | The mock policy text |
+| `get_product_details` | `product_name` (case-insensitive exact match) | Price, warranty, stock and `in_stock`, or `found: False` |
+| `assess_fraud_risk` | `order_id` | Severity `high` / `low` / `unknown` and `requires_review`, based on payment status. It never confirms fraud. |
+
+The tools use the `@tool` decorator and are given to the model with `bind_tools()`. The model only produces structured call requests. `ToolNode` runs them and returns `ToolMessage` results tied to each call ID.
 
 ## Project structure
 
 ```text
 commerceops-ai/
 ├── app/
-│   ├── __init__.py
-│   ├── routing.py          # Classifier, handlers and agent graph
-│   ├── tools.py            # Mock business data and read-only tools
-│   └── tool_demo.py        # Manual tool-calling experiment
+│   ├── routing.py        # State, classifier, handlers, agent loop and graph
+│   ├── tools.py          # Mock orders/products/policies and read-only tools
+│   ├── safety.py         # MAX_ITERATIONS and tool-call fingerprinting
+│   └── tool_demo.py      # Manual tool-calling experiment
 ├── experiments/
-│   ├── 01_first_graph.py   # Graph fundamentals and streaming
-│   └── 02_llm_basics.py    # Standalone model invocation
+│   ├── 01_first_graph.py # Graph fundamentals and streaming
+│   └── 02_llm_basics.py  # Standalone model call
+├── tests/
+│   ├── test_tools.py     # Tool behaviour, normalization, not-found cases
+│   ├── test_safety.py    # Fingerprint stability and uniqueness
+│   └── test_agent.py     # Normal run, duplicate call and iteration limit
 ├── .env.example
-├── .gitignore
-├── requirements.txt
-└── README.md
+└── requirements.txt
 ```
 
-## Local setup
+## Setup
 
-Prerequisites: Python 3.11+ recommended, Git, internet access and an OpenAI API key with access to a model supporting structured output and tool calling. Model API calls may incur charges.
-
-From the project root (clone the repository first if needed), create and activate a virtual environment.
-
-**Windows PowerShell:**
+You need Python 3.11+, Git and an OpenAI API key for a model that supports structured output and tool calling. Model calls may cost money.
 
 ```powershell
+# Windows PowerShell
 python -m venv .venv
 .\.venv\Scripts\Activate.ps1
-python -m pip install -r requirements.txt
+python -m pip install -r requirements.txt pytest
 Copy-Item .env.example .env
 ```
 
-**macOS/Linux:**
-
 ```bash
+# macOS / Linux
 python3 -m venv .venv
 source .venv/bin/activate
-python -m pip install -r requirements.txt
+python -m pip install -r requirements.txt pytest
 cp .env.example .env
 ```
 
-Edit `.env` with your own credentials and chosen model. For example:
+Then set your values in `.env`:
 
 ```dotenv
 OPENAI_API_KEY=your_api_key_here
-OPENAI_MODEL=gpt-5-nano
+OPENAI_MODEL=gpt-5-nano   # example; any compatible model
 ```
 
-The model name above is an example; choose an accessible compatible model. Never commit `.env` or real API keys. The checked-in `.env.example` should contain only placeholders and non-secret defaults.
+Never commit `.env`. Keep only placeholders in `.env.example`.
 
-### Run the project
+## Running
 
-Execute these commands from the project root with the environment activated:
+Run these from the project root with the virtual environment active:
 
-```bash
-python experiments/01_first_graph.py
-python experiments/02_llm_basics.py
-python -m app.tools
-python -m app.tool_demo
-python -m app.routing
-```
-
-The first script and standalone mock tools do not need live model calls. The remaining LLM experiments and routing application require configured API access. The routing module runs the query or evaluation harness in its `__main__` block.
-
-## Tools
-
-| Tool | Input | Output / purpose |
+| Command | Needs API key | What it does |
 | --- | --- | --- |
-| `get_order_details` | `order_id: str` | Order status, product, amount and payment status, or a not-found result |
-| `search_policy` | `topic` (shipping/refund/product/fraud) | Mock company support policy |
-| `get_product_details` | `product_name: str` | Product information such as price, warranty and stock, or a not-found result |
+| `python -m pytest -q` | No | Runs the test suite with mocked LLMs |
+| `python -m app.tools` | No | Calls the mock tools directly |
+| `python experiments/01_first_graph.py` | No | Graph basics and streaming modes |
+| `python experiments/02_llm_basics.py` | Yes | Single model call |
+| `python -m app.tool_demo` | Yes | Manual tool-calling loop |
+| `python -m app.routing` | Yes | Full graph on a sample query. Prints iterations, stop reason and fingerprints. |
 
-The tools are decorated with `@tool` and exposed to the model using `bind_tools()`. The LLM generates structured requests; it does not directly execute Python functions. `ToolNode` executes the requested tools and emits `ToolMessage` results linked to the original tool calls.
+## Example queries
 
-## Example queries and expected behavior
-
-| Query | Expected behavior |
+| Query | Expected behaviour |
 | --- | --- |
-| Where is ORD-1002? | Retrieve order details and report delayed status |
-| What is your refund policy? | Retrieve the mock refund policy |
-| What is the status of ORD-1004 and can I get a refund? | Retrieve relevant order and policy information; no refund execution |
-| Where is ORD-9999? | Report that the order was not found |
-| Where is my order? | Ask for an order ID rather than invent one |
-| I don't want a refund, just tell me where ORD-1002 is. | Route to shipping and look up the order |
-| Who is the prime minister? | Route to the unknown handler |
-| Is the Wireless Mouse currently in stock? | Request a product lookup and report only what the catalog supports |
+| Where is ORD-1002? | Looks up the order and reports it as delayed |
+| What is your refund policy? | Returns the mock refund policy |
+| What is the status of ORD-1004 and can I get a refund? | Order and policy lookups; no refund is processed |
+| Where is ORD-9999? | Reports that the order was not found |
+| Where is my order? | Asks for an order ID instead of making one up |
+| I don't want a refund, just tell me where ORD-1002 is. | Routes to shipping despite the word "refund" |
+| Is the Wireless Mouse in stock? | Product lookup; reports price, warranty and stock |
+| Someone made a purchase on ORD-1005 I didn't authorize. | Routes to fraud; risk check reports high severity |
+| Who is the prime minister? | Out-of-domain reply |
 
-## Verification and current limitations
+## Verification
 
-Development-run results (not an independent audit):
+These are results from development runs, not an independent audit.
 
-| Milestone | Observed result |
+| Stage | Result |
 | --- | --- |
-| Stage 0: keyword routing | 5/5 classification examples passed |
-| Stage 0: streaming | Node updates and accumulated state snapshots observed |
-| Stage 1: LLM routing | 10/10 expected categories matched (100% on a small development dataset) |
-| Stage 2: tool execution | 7 recorded tool results across 8 queries |
+| 0: keyword routing and streaming | 5/5 classification examples; node updates and state snapshots observed |
+| 1: LLM routing | 10/10 categories matched on a small development set |
+| 2: tool execution | 7 tool results recorded across 8 queries; product lookup now covered by tests |
+| 3: circuit breakers | `test_tools.py` and `test_safety.py`: 13/13 pass. 
 
-The small classification dataset is a sanity check, not evidence of production accuracy. Recorded tool results include unsuccessful lookups. Per-query tool-call traces should be checked when testing behavior.
+The classification set is a quick check, not evidence of production accuracy.
 
-Current limitations:
+## Limitations
 
-- Synthetic in-memory business data; no actual commerce integrations.
-- Shared tool-enabled agent rather than independent specialist subgraphs.
-- Single-category classification; no multi-agent coordination yet.
-- Product lookup relies on exact normalized keys. Verify a successful lookup and an unknown-product lookup.
-- No durable checkpoint persistence, complete guardrails, customer authentication/authorization or human approval workflow yet.
-- No write tools or real refund processing. Mock refund execution will only be added with controlled approval and idempotency.
-- Custom agent iteration limits and duplicate-call detection are not yet implemented.
-- No FastAPI layer or UI yet; no hosted deployment.
+- In-memory synthetic data; no real commerce systems are connected.
+- One shared agent instead of separate specialist subgraphs.
+- Each query gets exactly one category; no multi-agent coordination yet.
+- Product lookup needs an exact name match after lowercasing (for example, "mouse" will not find "wireless mouse").
+- No checkpointing, authentication, PII or prompt-injection guardrails, or human approval yet.
+- No write tools and no refund execution.
+- No API layer, UI or deployment.
 
-## Development roadmap
+## Roadmap
 
 | Stage | Capability | Status |
 | --- | --- | --- |
-| 0 | Foundations: state, nodes, edges, validation and streaming | Implemented |
-| 1 | LLM classification and conditional routing | Implemented |
-| 2 | Tool binding, manual tool calling and ToolNode | Implemented; product lookup verification pending |
-| 3 | Controlled ReAct loop, iteration limits and duplicate-call detection | Planned |
-| 4 | SQLite checkpoint persistence and threading | Planned |
-| 5 | Context management, summarization and trimming | Planned |
+| 0 | Foundations: state, nodes, edges, validation, streaming | ✅ Done |
+| 1 | LLM classification and conditional routing | ✅ Done |
+| 2 | Tool binding, manual tool calling, ToolNode | ✅ Done |
+| 3 | Controlled ReAct loop: iteration limit and duplicate-call detection | ✅ Done |
+| 4 | SQLite checkpoint persistence and threads | Next |
+| 5 | Context management: summarizing and trimming | Planned |
 | 6 | PII, prompt-injection and egress guardrails | Planned |
-| 7 | Independently testable specialist subgraphs | Planned |
+| 7 | Specialist subgraphs that can be tested on their own | Planned |
 | 8 | Supervisor orchestration and delegation limits | Planned |
-| 9 | Parallel specialists using Send and synthesis | Planned |
-| 10 | Severity-gated mock write operation and idempotency | Planned |
-| 11 | Human-in-the-loop approve, deny and edit-and-approve | Planned |
+| 9 | Parallel specialists with `Send`, plus synthesis | Planned |
+| 10 | Severity-gated mock write operation with idempotency | Planned |
+| 11 | Human-in-the-loop: approve, deny, edit-and-approve | Planned |
 | 12 | Checkpoint forensics, correction and time-travel replay | Planned |
-| 13 | FastAPI, minimal UI, integration testing and submission | Planned |
+| 13 | FastAPI, minimal UI, integration tests, submission | Planned |
 
-Each milestone is developed, tested and committed separately. Documentation is updated alongside the implementation.
-
+Each stage is built, tested and committed separately, and this README is updated with it.

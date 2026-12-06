@@ -47,31 +47,31 @@ PRODUCTS = {
         "price": 19999,
         "currency": "INR",
         "warranty_months": 36,
-        "in_stock": "200"
+        "stock_quantity": 200
     },    
     "mobile": {
         "price": 29999,
         "currency": "INR",
         "warranty_months": 24,
-        "in_stock": "100"
+        "stock_quantity": 100
     },
     "television": {
         "price": 16999,
         "currency": "INR",
         "warranty_months": 24,
-        "in_stock": "300"
+        "stock_quantity": 300
     },
     "geyser": {
         "price": 6999,
         "currency": "INR",
         "warranty_months": 60,
-        "in_stock": "500"
+        "stock_quantity": 500
     },
     "wireless mouse": {
         "price": 799,
         "currency": "INR",
         "warranty_months": 12,
-        "in_stock": True
+        "stock_quantity": 250
     }
 }
 
@@ -162,13 +162,57 @@ def get_product_details(product_name: str) -> dict:
     return {
         "found": True,
         "product_name": product_name,
-        **product
+        **product,
+        "in_stock": product["stock_quantity"] > 0
+    }
+
+
+@tool
+def assess_fraud_risk(order_id: str) -> dict:
+    """Assess preliminary fraud risk using an order's
+    payment status. Use for suspicious transactions
+    and unauthorized purchase investigation.
+
+    This tool does not confirm fraud or modify orders.
+    """
+
+    order_id = order_id.strip().upper()
+
+    print(f"[TOOL] assess_fraud_risk({order_id})")
+
+    order = ORDERS.get(order_id)
+
+    if order is None:
+        return {
+            "found": False,
+            "order_id": order_id,
+            "severity": "unknown",
+            "requires_review": True,
+            "reason": "Order not found"
+        }
+
+    if order["payment_status"] == "under_review":
+        return {
+            "found": True,
+            "order_id": order_id,
+            "severity": "high",
+            "requires_review": True,
+            "reason": "Payment is currently under review"
+        }
+
+    return {
+        "found": True,
+        "order_id": order_id,
+        "severity": "low",
+        "requires_review": False,
+        "reason": "No risk flag based on payment status alone"
     }
 
 TOOLS = [
     get_order_details,
     search_policy,
-    get_product_details
+    get_product_details,
+    assess_fraud_risk
 ]
 
 if __name__ == "__main__":
