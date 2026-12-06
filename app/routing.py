@@ -42,7 +42,7 @@ class SupportState(MessagesState):
     response: NotRequired[str]
 
     iterations: NotRequired[int]
-    seen_tool_calls: NotRequired[list[int]]
+    seen_tool_calls: NotRequired[list[str]]
     stop_reason: NotRequired[str | None]
 
 

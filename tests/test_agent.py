@@ -21,7 +21,7 @@ def routing_module(monkeypatch):
 
     monkeypatch.setattr(
         routing,
-        "classification_llm",
+        "classifier_llm",
         fake_classifier
     )
 
@@ -33,7 +33,7 @@ def make_tool_call(order_id, call_id):
 
     return AIMessage(
         content="",
-        tool_call = [
+        tool_calls = [
             {
                 "name": "get_order_details",
                 "args": {"order_id": order_id},

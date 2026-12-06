@@ -35,10 +35,14 @@ def test_order_normalization():
 
 def test_product_lookup():
     result = get_product_details.invoke({
-        "product_name": "wireless mouse"
+        "product_name": "  WIRELESS MOUSE  "
     })
 
     assert result["found"] is True
+    assert result["price"] == 799
+    assert result["stock_quantity"] == 250
+    assert result["in_stock"] is True
+    assert result["warranty_months"] == 12
 
 
 def test_unknown_product():
@@ -61,7 +65,10 @@ def test_high_fraud_risk():
     result = assess_fraud_risk.invoke({
         "order_id": "ORD-1005"
     })
+
+    assert result["found"] is True
     assert result["severity"] == "high"
+    assert result["requires_review"] is True
 
 
 def test_low_fraud_risk():

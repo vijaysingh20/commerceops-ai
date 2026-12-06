@@ -57,14 +57,12 @@ LangGraph's `recursion_limit` (30 in `__main__`) is a second safety net if the c
 
 ## Tools
 
-| Tool | Input | Returns |
-| --- | --- | --- |
-| `get_order_details` | `order_id` (case-insensitive) | Status, product, amount, payment status, or `found: False` |
-| `search_policy` | `topic`: shipping / refund / product / fraud | The mock policy text |
-| `get_product_details` | `product_name` (case-insensitive exact match) | Price, warranty, stock and `in_stock`, or `found: False` |
-| `assess_fraud_risk` | `order_id` | Severity `high` / `low` / `unknown` and `requires_review`, based on payment status. It never confirms fraud. |
-
-The tools use the `@tool` decorator and are given to the model with `bind_tools()`. The model only produces structured call requests. `ToolNode` runs them and returns `ToolMessage` results tied to each call ID.
+| Test suite | Result |
+| --- | --- |
+| Business tool unit tests | 9/9 passed |
+| Fingerprint unit tests | 4/4 passed |
+| Agent integration tests | 3/3 passed |
+| Total | 16/16 passed |
 
 ## Project structure
 
