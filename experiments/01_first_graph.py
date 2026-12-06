@@ -98,3 +98,27 @@ if __name__ == "__main__":
         )
 
         print(f"PASS: {query} -> {actual}")
+
+    initial_state = {
+        "query": "I want a refund",
+        "category": "",
+        "response": ""
+    }
+
+    for event in graph.stream(
+        initial_state,
+        stream_mode="updates"
+    ):
+        print("stream mode updates: ", event)
+
+    initial_state = {
+        "query": "I want a refund",
+        "category": "",
+        "response": ""
+    }
+
+    for event in graph.stream(
+        initial_state,
+        stream_mode="values"
+    ):
+        print("stream mode values: ", event)
