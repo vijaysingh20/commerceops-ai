@@ -2,7 +2,7 @@ from unittest.mock import Mock
 
 import pytest
 
-from langchain_core.messages import AIMessage, ToolMessage
+from langchain_core.messages import AIMessage, ToolMessage, HumanMessage
 
 
 @pytest.fixture
@@ -134,3 +134,77 @@ def test_maximum_iterations(routing_module, monkeypatch):
     assert count_tool_results(result) == 4
     assert fake_llm.invoke.call_count == 4
     assert len(result["seen_tool_calls"]) == 4
+
+
+def test_persistent_converation(
+    routing_module,
+    monkeypatch,
+    tmp_path
+):
+    from app.persistence import open_graph, run_ticket
+
+    db_path = tmp_path / "conversation.db"
+
+    thread_id = "customer-A"
+
+    fake_llm = Mock()
+
+    fake_llm.invoke.side_effect = [
+        make_tool_call("ORD-1002", "call_001"),
+        AIMessage(
+            content="Your wireless mouse order is delayed."
+        ),
+        make_tool_call("ORD-1002", "call_002"),
+        AIMessage(
+            content="Your wireless mouse order is still delayed"
+        )
+    ]
+
+    monkeypatch.setattr(
+        routing_module,
+        "agent_llm",
+        fake_llm
+    )
+
+    with open_graph(db_path=db_path) as graph:
+
+        first_result = run_ticket(
+            graph,
+            "Where is ORD-1002?",
+            thread_id
+        )
+
+        assert first_result["iterations"] == 2
+        assert first_result["stop_reason"] is None
+        assert count_tool_results(first_result) == 1
+
+    with open_graph(db_path=db_path) as graph:
+
+        second_result = run_ticket(
+            graph,
+            "Can you check it again?",
+            thread_id
+        )
+
+        assert second_result["iterations"] == 2
+        assert second_result["stop_reason"] is None
+        assert count_tool_results(second_result) == 2
+
+        assert len(second_result["seen_tool_calls"]) == 1
+
+    second_turn_input = (
+        fake_llm.invoke.call_args_list[2].args[0]
+    )
+
+    human_messages = [
+        message.content
+        for message in second_turn_input
+        if isinstance(message, HumanMessage)
+    ]
+
+    assert human_messages == [
+        "Where is ORD-1002?",
+        "Can you check it again?"
+    ]
+
+    assert fake_llm.invoke.call_count == 4
