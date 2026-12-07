@@ -136,7 +136,7 @@ def test_maximum_iterations(routing_module, monkeypatch):
     assert len(result["seen_tool_calls"]) == 4
 
 
-def test_persistent_converation(
+def test_persistent_conversation(
     routing_module,
     monkeypatch,
     tmp_path
@@ -208,3 +208,37 @@ def test_persistent_converation(
     ]
 
     assert fake_llm.invoke.call_count == 4
+
+    classifier = routing_module.classifier_llm
+
+    assert classifier.invoke.call_count == 2
+
+    classifier_input = (
+        classifier.invoke.call_args_list[1].args[0]
+    )
+
+    classifier_human_messages = [
+        message.content
+        for message in classifier_input
+        if isinstance(message, HumanMessage)
+    ]
+
+    assert classifier_human_messages == [
+        "Where is ORD-1002?",
+        "Can you check it again?"
+    ]
+
+    assert second_result["response"] == (
+        "Your wireless mouse order is still delayed"
+    )
+
+
+def test_empty_thread_id(routing_module):
+
+    from app.persistence import thread_config
+
+    with pytest.raises(
+        ValueError,
+        match="Thread ID must not be empty"
+    ):
+        thread_config("   ")

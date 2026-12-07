@@ -6,3 +6,16 @@ __pycache__/
 *.db
 *.db-wal
 *.db-shm
+
+# Coverage reports
+.coverage
+htmlcov/
+
+# Lint and type-checking caches
+.ruff_cache/
+.mypy_cache/
+
+# Build artifacts
+build/
+dist/
+*.egg-info/

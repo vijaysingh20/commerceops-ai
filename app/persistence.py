@@ -41,7 +41,7 @@ def thread_config(thread_id: str) -> dict:
         "configurable": {
             "thread_id": thread_id
         },
-        "recursion_limi": 30
+        "recursion_limit": 30
     }
 
 
@@ -71,6 +71,9 @@ def stream_ticket(graph, query: str, thread_id: str):
 if __name__ == "__main__":
 
     thread_id = input("Enter thread ID: ").strip()
+
+    if not thread_id:
+        raise ValueError("Thread ID must not be empty")
 
     print("\nChoose execution mode:")
     print("1. Normal")

@@ -214,20 +214,3 @@ TOOLS = [
     get_product_details,
     assess_fraud_risk
 ]
-
-if __name__ == "__main__":
-    print(get_order_details.invoke({
-        "order_id": "ORD-1002"
-    }))
-
-    print(search_policy.invoke({
-        "topic": "refund"
-    }))
-
-    print(get_order_details.invoke({
-        "order_id": "ORD-9999"
-    }))
-
-    print(get_product_details.invoke({
-        "product_name": "tablet"
-    }))
