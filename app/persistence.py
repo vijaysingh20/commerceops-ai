@@ -4,6 +4,7 @@ from pathlib import Path
 from langgraph.checkpoint.sqlite import SqliteSaver
 
 from app.routing import builder
+from app.guardrails import check_input
 
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
@@ -45,12 +46,31 @@ def thread_config(thread_id: str) -> dict:
     }
 
 
+def prepare_graph_input(query: str) -> dict:
+    result = check_input(query)
+
+    return {
+        "query": (
+            result.sanitized_text
+            if result.allowed else ""
+        ),
+        "input_allowed": result.allowed,
+        "input_reason": result.reason,
+        "pii_entities": result.pii_entities,
+        "matched_rules": result.matched_rules,
+        "output_pii_entities": [],
+        "output_reason": None
+    }
+
+
 def run_ticket(graph, query: str, thread_id: str):
 
     config = thread_config(thread_id)
 
+    graph_input = prepare_graph_input(query)
+
     return graph.invoke(
-        {"query": query},
+        graph_input,
         config=config
     )
 
@@ -59,13 +79,29 @@ def stream_ticket(graph, query: str, thread_id: str):
 
     config = thread_config(thread_id)
 
-    yield from graph.stream(
-        {"query": query},
+    graph_input = prepare_graph_input(query)
+
+    for event in graph.stream(
+        graph_input,
         config=config,
         stream_mode="updates"
-    )
+    ):
+        for node_name, update in event.items():
 
-
+            if node_name == "egress":
+                yield {
+                    "egress": {
+                        "response": update["response"]
+                    }
+                }
+            elif node_name == "classify":
+                yield {
+                    "classify": {
+                        "category": update["category"]
+                    }
+                }
+            else:
+                yield {node_name: {}}
 
 
 if __name__ == "__main__":
@@ -130,6 +166,10 @@ if __name__ == "__main__":
                         elif node_name in (
                             "finalize",
                             "escalate",
-                            "unknown_handler"
+                            "unknown_handler",
+                            "reject_input"
                         ):
+                            print("Agent:", update["response"])
+
+                        elif node_name == "egress":
                             print("Agent:", update["response"])

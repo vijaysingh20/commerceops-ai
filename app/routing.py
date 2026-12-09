@@ -25,6 +25,11 @@ from app.context import (
     build_summary_update,
     summary_context
 )
+from app.guardrails import (
+    anonymize_pii,
+    check_output,
+    SAFE_OUTPUT_FALLBACK
+)
 
 
 load_dotenv()
@@ -50,6 +55,16 @@ class SupportState(MessagesState):
     stop_reason: NotRequired[str | None]
 
     summary: NotRequired[str]
+
+    # input guardrails states
+    input_allowed: NotRequired[bool]
+    input_reason: NotRequired[str | None]
+    pii_entities: NotRequired[list[str]]
+    matched_rules: NotRequired[list[str]]
+
+    # output guardrail states
+    output_pii_entities: NotRequired[list[str]]
+    output_reason: NotRequired[str | None]
 
 
 # LLM output schema
@@ -113,6 +128,72 @@ Rules:
 - Classify the latest actual customer message.
 """
 
+
+# ingress node
+def ingress_node(state: SupportState) -> dict:
+
+    print("[NODE] ingress")
+
+    allowed = (
+        state.get("input_allowed") is True
+        and bool(state.get("query", "").strip())
+    )
+
+    if not allowed:
+        reason = (
+            state.get("input_reason")
+            or "guardrail_failure"
+        )
+
+        print("[INGRESS] Request blocked:", reason)
+
+        return {
+            "input_allowed": False,
+            "input_reason": reason,
+            "query": "",
+            "category": "unknown",
+            "response": "",
+            "iterations": 0,
+            "seen_tool_calls": [],
+            "stop_reason": reason
+        }
+
+    print("[INGRESS] Request allowed")
+
+    print(
+        "[INGRESS] PII entities:",
+        state.get("pii_entities", [])
+    )
+
+    return {
+        "input_allowed": True
+    }
+
+
+def route_ingress(
+    state: SupportState
+) -> Literal["validate", "reject_input"]:
+
+    if state.get("input_allowed") is True:
+        return "validate"
+
+    return "reject_input"
+
+
+def reject_input_node(state: SupportState) -> dict:
+    print("[NODE] reject_input")
+
+    response = (
+        "I couldn't process the request. "
+        "Please submit a valid e-commerce support query. "
+        "without necessary personal information."
+    )
+
+    return {
+        "response": response
+    }
+
+
 # Validation node
 def validate_node(state: SupportState) -> dict:
     print("[NODE] validate")
@@ -152,6 +233,15 @@ def manage_context_node(state: SupportState) -> dict:
     if not update:
         print("[CONTEXT] No older turns to summarize")
         return {}
+
+    sanitized_summary, entities = anonymize_pii(
+        update["summary"]
+    )
+
+    if not sanitized_summary.strip():
+        raise ValueError("Sanitized summary is empty")
+
+    update["summary"] = sanitized_summary
 
     removed_count = len(update["messages"])
 
@@ -343,10 +433,23 @@ def agent_node(state: SupportState) -> dict:
 
         seen.add(fingerprint)
 
+    output_update = {}
+
+    if not response.tool_calls:
+        output_update = checked_response(
+            response.text
+        )
+
+        response = AIMessage(
+            content=output_update["response"],
+            id=response.id
+        )
+
     return {
         "messages": [response],
         "iterations": iterations,
-        "seen_tool_calls": sorted(seen)
+        "seen_tool_calls": sorted(seen),
+        **output_update
     }
 
 
@@ -390,9 +493,73 @@ def finalize_node(state: SupportState) -> dict:
         "response": last_message.text
     }
 
+
+def checked_response(text: str) -> dict:
+    result = check_output(text)
+
+    return {
+        "response": (
+            result.sanitized_text
+            if result.allowed
+            else SAFE_OUTPUT_FALLBACK
+        ),
+        "output_pii_entities": result.pii_entities,
+        "output_reason": result.reason
+    }
+
+
+def egress_node(state: SupportState) -> dict:
+    print("[NODE] egress")
+
+    update = checked_response(
+        state.get("response", "")
+    )
+
+    update["output_pii_entities"] = sorted(
+        set(state.get("output_pii_entities", []))
+        | set(update["output_pii_entities"])
+    )
+
+    update["output_reason"] = (
+        state.get("output_reason")
+        or update["output_reason"]
+    )
+
+    messages = state.get("messages", [])
+
+    if state.get("input_allowed") and messages:
+        last_message = messages[-1]
+
+        if (
+            isinstance(last_message, AIMessage)
+            and not last_message.tool_calls
+            and last_message.id is not None
+            and last_message.text != update["response"]
+        ):
+            update["messages"] = [
+                AIMessage(
+                    id=last_message.id,
+                    content=update["response"]
+                )
+            ]
+
+    print(
+        "[EGRESS] PII entities:",
+        update["output_pii_entities"]
+    )
+
+    print(
+        "[EGRESS] Reason:",
+        update["output_reason"]
+    )
+
+    return update
+
 # Build the graph
 builder = StateGraph(SupportState)
 
+builder.add_node("ingress", ingress_node)
+builder.add_node("reject_input", reject_input_node)
 builder.add_node("validate", validate_node)
 builder.add_node("manage_context", manage_context_node)
 builder.add_node("classify", classify_node)
@@ -407,8 +574,19 @@ builder.add_node("agent", agent_node)
 builder.add_node("tools", ToolNode(TOOLS))
 builder.add_node("escalate", escalate_node)
 builder.add_node("finalize", finalize_node)
+builder.add_node("egress", egress_node)
 
-builder.add_edge(START, "validate")
+builder.add_edge(START, "ingress")
+
+builder.add_conditional_edges(
+    "ingress",
+    route_ingress,
+    {
+        "validate": "validate",
+        "reject_input": "reject_input"
+    }
+)
+
 builder.add_edge("validate", "manage_context")
 builder.add_edge("manage_context", "classify")
 
@@ -428,7 +606,6 @@ builder.add_edge("shipping_handler", "agent")
 builder.add_edge("refund_handler", "agent")
 builder.add_edge("product_handler", "agent")
 builder.add_edge("fraud_handler", "agent")
-builder.add_edge("unknown_handler", END)
 
 builder.add_conditional_edges(
     "agent",
@@ -441,7 +618,11 @@ builder.add_conditional_edges(
 )
 
 builder.add_edge("tools", "agent")
-builder.add_edge("escalate", END)
-builder.add_edge("finalize", END)
+builder.add_edge("escalate", "egress")
+builder.add_edge("finalize", "egress")
+builder.add_edge("unknown_handler", "egress")
+builder.add_edge("reject_input", "egress")
+
+builder.add_edge("egress", END)
 
 graph = builder.compile()
