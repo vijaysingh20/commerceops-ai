@@ -242,3 +242,144 @@ def test_empty_thread_id(routing_module):
         match="Thread ID must not be empty"
     ):
         thread_config("   ")
+
+
+def test_persistent_summary(
+    routing_module,
+    monkeypatch,
+    tmp_path
+):
+    import json
+
+    from app.persistence import (
+        open_graph,
+        run_ticket,
+        thread_config
+    )
+
+    db_path = tmp_path / "summary.db"
+    thread_id = "summary-test"
+
+    monkeypatch.setattr(
+        routing_module,
+        "SUMMARY_TRIGGER_MESSAGES",
+        5
+    )
+
+    fake_agent = Mock()
+
+    fake_agent.invoke.side_effect = [
+        AIMessage(
+            content="Your Wireless Mouse order is delayed."
+        ),
+        AIMessage(
+            content="You paid INR 799."
+        ),
+        AIMessage(
+            content="The order ID is ORD-1002."
+        )
+    ]
+
+    fake_summarizer = Mock()
+
+    fake_summarizer.invoke.return_value = AIMessage(
+        content=(
+            "Customer is investigating ORD-1002, "
+            "a delayed Wireless Mouse order."
+        )
+    )
+
+    monkeypatch.setattr(
+        routing_module,
+        "agent_llm",
+        fake_agent
+    )
+
+    monkeypatch.setattr(
+        routing_module,
+        "summarizer_llm",
+        fake_summarizer
+    )
+
+    with open_graph(db_path=db_path) as graph:
+
+        run_ticket(
+            graph,
+            "Where is ORD-1002?",
+            thread_id
+        )
+
+        result = run_ticket(
+            graph,
+            "How much did I pay?",
+            thread_id
+        )
+
+        assert len(result["messages"]) == 4
+
+        fake_summarizer.invoke.assert_not_called()
+
+        result = run_ticket(
+            graph,
+            "What is my order ID?",
+            thread_id
+        )
+
+        assert "ORD-1002" in result["summary"]
+
+        assert len(result["messages"]) == 4
+
+        assert result["iterations"] == 1
+
+    fake_summarizer.invoke.assert_called_once()
+
+
+    with open_graph(db_path=db_path) as graph:
+        snapshot = graph.get_state(
+            thread_config(thread_id)
+        )
+
+        assert snapshot.values["summary"] == result["summary"]
+
+        assert len(snapshot.values["messages"]) == 4
+
+    classifier = routing_module.classifier_llm
+
+    classifier_input = (
+        classifier.invoke.call_args_list[2].args[0]
+    )
+
+    classifier_summary = json.loads(
+        classifier_input[1].content
+    )
+
+    assert classifier_summary["historical_summary"] == (
+        result["summary"]
+    )
+
+    # Verify summary reaches the agent
+    agent_input = (
+        fake_agent.invoke.call_args_list[2].args[0]
+    )
+
+    agent_summary = json.loads(
+        agent_input[1].content
+    )
+
+    assert agent_summary["historical_summary"] == (
+        result["summary"]
+    )
+
+    # Verify removed messages do not remain in active state
+    human_messages = [
+        message.content
+        for message in result["messages"]
+        if isinstance(message, HumanMessage)
+    ]
+
+    assert human_messages == [
+        "How much did I pay?",
+        "What is my order ID?"
+    ]
+
+        

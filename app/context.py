@@ -106,7 +106,7 @@ def build_summary_update(
                 "type",
                 "content",
                 "tool_calls",
-                "tool_calls_id",
+                "tool_call_id",
                 "name"
             }
         ) for message in older
@@ -126,12 +126,6 @@ def build_summary_update(
             )
         )
     ])
-
-    print(json.dumps(
-        summary_input,
-        indent=2,
-        ensure_ascii=False
-    ))
 
     new_summary = response.text.strip()
 
