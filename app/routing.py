@@ -186,7 +186,7 @@ def reject_input_node(state: SupportState) -> dict:
     response = (
         "I couldn't process the request. "
         "Please submit a valid e-commerce support query. "
-        "without necessary personal information."
+        "without unnecessary personal information."
     )
 
     return {
@@ -424,7 +424,6 @@ def agent_node(state: SupportState) -> dict:
 
         if fingerprint in seen:
             print("[CIRCUIT BREAKER] Duplicate tool call")
-            print(call["name"], call["args"])
 
             return {
                 "iterations": iterations,

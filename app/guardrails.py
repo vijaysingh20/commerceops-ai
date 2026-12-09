@@ -36,7 +36,7 @@ PII_ENTITIES = [
     "CUSTOMER_ID"
 ]
 
-INJECTTION_PATTERS = {
+INJECTION_PATTERS = {
     "instruction_override": re.compile(
         r"\bignore\s+(?:all\s+)?previous\s+instructions\b",
         re.IGNORECASE
@@ -89,7 +89,7 @@ class GuardrailResult(BaseModel):
 def detect_prompt_injection(text: str) -> list[str]:
     matched_rules = []
 
-    for rule_name, pattern in INJECTTION_PATTERS.items():
+    for rule_name, pattern in INJECTION_PATTERS.items():
         if pattern.search(text):
             matched_rules.append(rule_name)
 
