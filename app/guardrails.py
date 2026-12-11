@@ -7,7 +7,8 @@ from pydantic import BaseModel, Field
 from presidio_analyzer import (
     AnalyzerEngine,
     Pattern,
-    PatternRecognizer
+    PatternRecognizer,
+    RecognizerResult
 )
 
 from presidio_analyzer.nlp_engine import NlpEngineProvider
@@ -19,6 +20,8 @@ from presidio_analyzer.predefined_recognizers import (
 )
 
 from presidio_anonymizer import AnonymizerEngine
+
+from app.tools import PRODUCTS, ORDERS
 
 
 logger = logging.getLogger(__name__)
@@ -35,6 +38,11 @@ PII_ENTITIES = [
     "IN_AADHAAR",
     "CUSTOMER_ID"
 ]
+
+ORDER_ID_PATTERN = re.compile(
+    r"ORD-[0-9]{4}",
+    re.IGNORECASE | re.ASCII
+)
 
 INJECTION_PATTERS = {
     "instruction_override": re.compile(
@@ -64,6 +72,17 @@ REFUND_CLAIM_PATTERNS = re.compile(
     re.IGNORECASE
 )
 
+# "Once your refund is approved" describes a condition,
+# not a completed refund. "was" is excluded because
+# "after your refund was issued" is still a claim.
+CONDITIONAL_REFUND_PATTERN = re.compile(
+    r"\b(?:once|if|when|after|until|unless|before|whether)\s+"
+    r"(?:(?:your|the|a|any|this|that)\s+)?"
+    r"refund\s+(?:has been|is)\s+"
+    r"(?:processed|issued|completed|approved)\b",
+    re.IGNORECASE
+)
+
 UNCERTAINITY_PATTERN = re.compile(
     r"\b(?:not sure|cannot verify|unable to verify)\b",
     re.IGNORECASE
@@ -84,6 +103,23 @@ class GuardrailResult(BaseModel):
     )
 
     reason: str | None = None
+
+
+def normalize_entity(text: str) -> str:
+    return " ".join(
+        text.casefold().split()
+    )
+
+KNOWN_PRODUCT_NAMES = frozenset(
+    normalize_entity(name)
+    for name in (
+        list(PRODUCTS.keys())
+        + [
+            order["product"]
+            for order in ORDERS.values()
+        ]
+    )
+)
 
 
 def detect_prompt_injection(text: str) -> list[str]:
@@ -160,6 +196,45 @@ def get_pii_engines():
     return analyzer, anonymizer
 
 
+def filter_catalog_false_positives(
+    text: str,
+    results: list[RecognizerResult]
+) -> list[RecognizerResult]:
+    
+    filtered_results = []
+
+    for result in results:
+        if result.entity_type == "PERSON":
+            entity_text = text[
+                result.start:result.end
+            ]
+
+            if ORDER_ID_PATTERN.fullmatch(
+                entity_text.strip()
+            ):
+                logger.info(
+                    "Order ID false-positive suppressed"
+                )
+                continue
+
+            normalized = normalize_entity(entity_text)
+
+            normalized = re.sub(
+                r"^(?:a|an|the)\s+",
+                "",
+                normalized
+            )
+
+            if normalized in KNOWN_PRODUCT_NAMES:
+                logger.info(
+                    "Catalog-related PERSON "
+                    "false positive suppressed"
+                )
+                continue
+
+        filtered_results.append(result)
+    return filtered_results
+
 def anonymize_pii(
     text: str
 ) -> tuple[str, list[str]]:
@@ -170,6 +245,11 @@ def anonymize_pii(
         language="en",
         entities=PII_ENTITIES,
         score_threshold=PII_SCORE_THRESHOLD
+    )
+
+    results = filter_catalog_false_positives(
+        text,
+        results
     )
 
     detected_entities = sorted({
@@ -231,6 +311,14 @@ def check_input(text: str) -> GuardrailResult:
         )
 
 
+def has_refund_claim(text: str) -> bool:
+    # Remove conditional wording so that a real claim
+    # elsewhere in the same text is still detected
+    remaining = CONDITIONAL_REFUND_PATTERN.sub(" ", text)
+
+    return bool(REFUND_CLAIM_PATTERNS.search(remaining))
+
+
 def check_output(text: str) -> GuardrailResult:
 
     try:
@@ -242,7 +330,7 @@ def check_output(text: str) -> GuardrailResult:
                 reason="empty_output"
             )
 
-        if REFUND_CLAIM_PATTERNS.search(text):
+        if has_refund_claim(text):
             logger.warning("Unsupported refund claim")
 
             return GuardrailResult(

@@ -3,7 +3,7 @@ from pathlib import Path
 
 from langgraph.checkpoint.sqlite import SqliteSaver
 
-from app.routing import builder
+from app import routing
 from app.guardrails import check_input
 
 
@@ -24,7 +24,7 @@ def open_graph(db_path=DB_PATH):
     with SqliteSaver.from_conn_string(
         str(db_path)
     ) as checkpointer:
-        graph = builder.compile(
+        graph = routing.builder.compile(
             checkpointer=checkpointer
         )
 

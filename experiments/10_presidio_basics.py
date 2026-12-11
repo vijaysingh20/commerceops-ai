@@ -95,7 +95,7 @@ def main():
             "PHONE_NUMBER",
             "CUSTOMER_ID",
             "IN_PAN",
-            "IN_AADHAR"
+            "IN_AADHAAR"
         ],
         score_threshold=0.3
     )

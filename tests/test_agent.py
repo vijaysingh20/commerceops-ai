@@ -5,6 +5,7 @@ import pytest
 from langchain_core.messages import AIMessage, ToolMessage, HumanMessage
 
 from app.persistence import run_ticket
+from app.agents import base
 
 
 @pytest.fixture
@@ -27,8 +28,38 @@ def routing_module(monkeypatch):
         fake_classifier
     )
 
-    monkeypatch.setattr(routing, "MAX_ITERATIONS", 4)
+    monkeypatch.setattr(base, "MAX_ITERATIONS", 4)
     return routing
+
+
+def install_mock_specialists(
+    routing_module,
+    monkeypatch,
+    fake_agent
+):
+    fake_model = Mock()
+
+    fake_model.bind_tools.return_value = (
+        fake_agent
+    )
+
+    test_builder = (
+        routing_module.build_support_builder(
+            fake_model
+        )
+    )
+
+    monkeypatch.setattr(
+        routing_module,
+        "builder",
+        test_builder
+    )
+
+    monkeypatch.setattr(
+        routing_module,
+        "graph",
+        test_builder.compile()
+    )
 
 
 def make_tool_call(order_id, call_id):
@@ -62,9 +93,9 @@ def test_normal_execution(routing_module, monkeypatch):
         AIMessage(content="Your order is delayed.")
     ]
 
-    monkeypatch.setattr(
+    install_mock_specialists(
         routing_module,
-        "agent_llm",
+        monkeypatch,
         fake_llm
     )
 
@@ -90,9 +121,9 @@ def test_duplicate_tool_call(routing_module, monkeypatch):
         make_tool_call("ORD-1002", "call_002")
     ]
 
-    monkeypatch.setattr(
+    install_mock_specialists(
         routing_module,
-        "agent_llm",
+        monkeypatch,
         fake_llm
     )
 
@@ -122,9 +153,9 @@ def test_maximum_iterations(routing_module, monkeypatch):
         make_tool_call("ORD-1004", "call_004")
     ]
 
-    monkeypatch.setattr(
+    install_mock_specialists(
         routing_module,
-        "agent_llm",
+        monkeypatch,
         fake_llm
     )
 
@@ -165,9 +196,9 @@ def test_persistent_conversation(
         )
     ]
 
-    monkeypatch.setattr(
+    install_mock_specialists(
         routing_module,
-        "agent_llm",
+        monkeypatch,
         fake_llm
     )
 
@@ -294,9 +325,9 @@ def test_persistent_summary(
         )
     )
 
-    monkeypatch.setattr(
+    install_mock_specialists(
         routing_module,
-        "agent_llm",
+        monkeypatch,
         fake_agent
     )
 
@@ -409,9 +440,9 @@ def test_blocked_request(
     fake_agent = Mock()
     fake_summarizer = Mock()
 
-    monkeypatch.setattr(
+    install_mock_specialists(
         routing_module,
-        "agent_llm",
+        monkeypatch,
         fake_agent
     )
 
@@ -495,12 +526,11 @@ def test_pii_protection(
         )
     )
 
-    monkeypatch.setattr(
+    install_mock_specialists(
         routing_module,
-        "agent_llm",
+        monkeypatch,
         fake_agent
     )
-
     query = (
         f"My email is {input_email}. "
         "Check ORD-1002."
