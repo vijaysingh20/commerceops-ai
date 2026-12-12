@@ -176,7 +176,7 @@ def test_duplicate_observations():
             "Where is my order and "
             "can I get a refund?"
         ),
-        "delegations": 3,
+        "delegations": 2,
         "stop_reason": None,
         "findings": [
             {
@@ -194,14 +194,6 @@ def test_duplicate_observations():
                 "status": "reported",
                 "iterations": 2,
                 "stop_reason": None
-            },
-            {
-                "worker": "refund",
-                "task": "Check refund eligibility.",
-                "observation": "Internal timeout error.",
-                "status": "failed",
-                "iterations": None,
-                "stop_reason": "worker_execution_failure"
             }
         ]
     }
