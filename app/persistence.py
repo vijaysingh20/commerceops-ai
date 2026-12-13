@@ -9,7 +9,7 @@ from app.guardrails import check_input
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 
-DB_PATH = PROJECT_ROOT / "data" / "checkpoints.db"
+DB_PATH = PROJECT_ROOT / "data" / "checkpoints_stage8.db"
 
 
 @contextmanager

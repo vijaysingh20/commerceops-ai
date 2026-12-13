@@ -28,6 +28,10 @@ from app.agents.shipping import build_shipping_graph
 from app.agents.refund import build_refund_graph
 from app.agents.product import build_product_graph
 from app.agents.fraud import build_fraud_graph
+from app.supervisor import (
+    Finding,
+    build_supervisor_graph
+)
 
 
 load_dotenv()
@@ -45,7 +49,7 @@ Category = Literal[
 # Graph State
 class SupportState(MessagesState):
     query: str
-    category: NotRequired[Category]
+    category: NotRequired[Category | None]
     response: NotRequired[str]
 
     iterations: NotRequired[int]
@@ -63,6 +67,9 @@ class SupportState(MessagesState):
     # output guardrail states
     output_pii_entities: NotRequired[list[str]]
     output_reason: NotRequired[str | None]
+
+    delegations: NotRequired[str]
+    latest_findings: NotRequired[list[Finding]]
 
 
 # LLM output schema
@@ -151,7 +158,9 @@ def ingress_node(state: SupportState) -> dict:
             "response": "",
             "iterations": 0,
             "seen_tool_calls": [],
-            "stop_reason": reason
+            "stop_reason": reason,
+            "delegations": 0,
+            "latest_findings": []
         }
 
     print("[INGRESS] Request allowed")
@@ -207,7 +216,10 @@ def validate_node(state: SupportState) -> dict:
         "iterations": 0,
         "seen_tool_calls": [],
         "stop_reason": None,
-        "response": ""
+        "response": "",
+        "delegations": 0,
+        "latest_findings": [],
+        "category": None
     }
 
 # Manage context node
@@ -366,6 +378,91 @@ def egress_node(state: SupportState) -> dict:
     return update
 
 
+def make_supervisor_handler(supervisor_graph):
+
+    def supervisor_handler(
+        state: SupportState
+    ) -> dict:
+        print("[NODE] supervisor_handler")
+
+        conversation = [
+            message
+            for message in state["messages"]
+            if isinstance(message, HumanMessage)
+            or (
+                isinstance(message, AIMessage)
+                and not message.tool_calls
+                and not message.invalid_tool_calls
+            )
+        ]
+
+        previous_messages = conversation[:-1][-8:]
+        history = [
+            {
+                "role": (
+                    "user"
+                    if isinstance(message, HumanMessage)
+                    else "assitant"
+                )
+            }
+            for message in previous_messages
+        ]
+
+        supervisor_input = {
+            "query": state["query"],
+            "summary": state.get("summary", ""),
+            "history": history,
+            "findings": [],
+            "delegations": 0,
+            "stop_reason": None,
+            "response": "",
+            "output_pii_entities": [],
+            "output_reason": None
+        }
+
+        result = supervisor_graph.invoke(
+            supervisor_input,
+            config={
+                "recursion_limit": 30
+            }
+        )
+
+        update = checked_response(
+            result.get("response", "")
+        )
+
+        update["output_pii_entities"] = sorted(
+            set(result.get("output_pii_entities", []))
+            | set(update["output_pii_entities"])
+        )
+
+        update["output_reason"] = (
+            result.get("output_reason")
+            or update["output_reason"]
+        )
+
+        findings = result.get("findings", [])
+
+        update.update({
+            "delegations": result["delegations"],
+            "latest_findings": findings,
+            "stop_reason": result.get("stop_reason"),
+            "iterations": sum(
+                finding["iterations"] or 0
+                for finding in findings
+            ),
+            "messages": [
+                AIMessage(
+                    content=update["response"]
+                )
+            ]
+        })
+
+        return update
+
+    return supervisor_handler
+
+
 def build_support_builder(specialist_model):
 
     builder = StateGraph(SupportState)
@@ -457,6 +554,80 @@ def build_support_builder(specialist_model):
 
     return builder
 
-builder = build_support_builder(llm)
+def build_supervised_support_builder(llm):
+
+    supervisor_graph = build_supervisor_graph(llm)
+
+    builder = StateGraph(SupportState)
+
+    builder.add_node(
+        "ingress",
+        ingress_node
+    )
+
+    builder.add_node(
+        "reject_input",
+        reject_input_node
+    )
+
+    builder.add_node(
+        "validate",
+        validate_node
+    )
+
+    builder.add_node(
+        "manage_context",
+        manage_context_node
+    )
+
+    builder.add_node(
+        "supervisor_handler",
+        make_supervisor_handler(
+            supervisor_graph
+        )
+    )
+
+    builder.add_node(
+        "egress",
+        egress_node
+    )
+
+    builder.add_edge(START, "ingress")
+
+    builder.add_conditional_edges(
+        "ingress",
+        route_ingress,
+        {
+            "validate": "validate",
+            "reject_input": "reject_input"
+        }
+    )
+
+    builder.add_edge(
+        "validate",
+        "manage_context"
+    )
+
+    builder.add_edge(
+        "manage_context",
+        "supervisor_handler"
+    )
+
+    builder.add_edge(
+        "supervisor_handler",
+        "egress"
+    )
+
+    builder.add_edge(
+        "reject_input",
+        "egress"
+    )
+
+    builder.add_edge("egress", END)
+
+    return builder
+
+
+builder = build_supervised_support_builder(llm)
 
 graph = builder.compile()
