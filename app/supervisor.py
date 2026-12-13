@@ -346,7 +346,7 @@ def make_worker_node(
             "assigned_task": task,
             "original_query": state["query"],
             "previous_findings": state["findings"],
-            "historical_findings": state.get("summary", ""),
+            "historical_summary": state.get("summary", ""),
             "recent_history": state.get("history", [])
         }
 

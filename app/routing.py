@@ -68,7 +68,7 @@ class SupportState(MessagesState):
     output_pii_entities: NotRequired[list[str]]
     output_reason: NotRequired[str | None]
 
-    delegations: NotRequired[str]
+    delegations: NotRequired[int]
     latest_findings: NotRequired[list[Finding]]
 
 
@@ -403,7 +403,8 @@ def make_supervisor_handler(supervisor_graph):
                     "user"
                     if isinstance(message, HumanMessage)
                     else "assitant"
-                )
+                ),
+                "content": message.text
             }
             for message in previous_messages
         ]
