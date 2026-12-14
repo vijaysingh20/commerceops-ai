@@ -77,7 +77,11 @@ function updateInspector(data, elapsed) {
         `${elapsed.toFixed(2)}s`;
 
     document.getElementById("input-status").textContent =
-        data.input_allowed ? "Allowed" : "Blocked";
+        data.input_allowed === true
+            ? "Allowed"
+            : data.input_allowed === false
+                ? "Blocked"
+                : "Status unavailable";
 
     document.getElementById("input-pii").textContent =
         (data.pii_entities ?? []).join(", ") ||
@@ -166,12 +170,12 @@ async function sendMessage(event) {
                 "Content-Type": "application/json"
             },
             body: JSON.stringify({
-                threadId: threadId,
+                thread_id: threadId,
                 query: query
             })
         });
 
-        if (response.ok) {
+        if (!response.ok) {
             throw new Error(
                 `HTTP error: ${response.status}`
             );
@@ -185,7 +189,12 @@ async function sendMessage(event) {
 
         updateInspector(data, elapsed);
 
-        statusElement.textContent = data.input_allowed ? "Completed" : "Blocked";
+        statusElement.textContent =
+            data.input_allowed === true
+                ? "Completed"
+                : data.input_allowed === false
+                    ? "Blocked"
+                    : "Status unavailable";
     } catch(error) {
         console.error("Request failed:", error.name);
 
