@@ -353,10 +353,13 @@ def dispatch_batch(
             "worker",
             {
                 "assignment": assignment,
-                "context": list(state["findings"]),
-                "delegations": state["delegations"],
-                "summary": state.get("summary", ""),
-                "history": state.get("history", "")
+                "context": {
+                    "query": state["query"],
+                    "findings": list(state["findings"]),
+                    "delegations": state["delegations"],
+                    "summary": state.get("summary", ""),
+                    "history": state.get("history", [])
+                }
             }
         )
         for assignment in assignments

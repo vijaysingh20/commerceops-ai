@@ -1,0 +1,183 @@
+
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+
+    <meta name="viewport"
+          content="width=device-width, initial-scale=1.0">
+
+    <title>CommerceOps AI</title>
+
+    <link rel="stylesheet" href="/static/styles.css">
+    <script src="/static/app.js" defer></script>
+</head>
+
+<body>
+
+    <header class="topbar">
+
+        <div>
+            <h1>CommerceOps AI</h1>
+            <p>Multi-Agent Customer Support Platform</p>
+        </div>
+
+        <a href="/docs" target="_blank"
+           rel="noopener noreferrer">API Docs</a>
+
+    </header>
+
+    <main class="workspace">
+
+        <!-- LEFT SIDEBAR -->
+        <aside class="sidebar">
+
+            <span class="eyebrow">WORKSPACE</span>
+
+            <button id="new-chat">
+                + New conversation
+            </button>
+
+            <h3>Current thread</h3>
+
+            <div id="thread-id" class="thread-id">
+                Initializing...
+            </div>
+
+            <hr>
+
+            <h3>Available specialists</h3>
+
+            <div class="specialist">
+                <span class="dot"></span> Shipping
+            </div>
+
+            <div class="specialist">
+                <span class="dot"></span> Product
+            </div>
+
+            <div class="specialist">
+                <span class="dot"></span> Refund
+            </div>
+
+            <div class="specialist">
+                <span class="dot"></span> Fraud
+            </div>
+
+            <hr>
+
+            <h3>Demo queries</h3>
+
+            <button class="example"
+                data-query="Where is ORD-1002?">
+                Track an order
+            </button>
+
+            <button class="example"
+                data-query="Is the Tablet in stock?">
+                Check inventory
+            </button>
+
+            <button class="example"
+                data-query="Where is ORD-1002 and is the Tablet in stock?">
+                Multi-agent investigation
+            </button>
+
+        </aside>
+
+        <!-- CHAT PANEL -->
+        <section class="chat-panel">
+
+            <div class="panel-header">
+
+                <h2>Support Assistant</h2>
+
+                <span id="status" role="status">Ready</span>
+
+            </div>
+
+            <div id="messages"
+                 class="messages"
+                 aria-live="polite">
+            </div>
+
+            <form id="chat-form">
+
+                <textarea
+                    id="query"
+                    placeholder="Ask about an order, product or refund..."
+                    rows="3"
+                    maxlength="4000"
+                    aria-label="Customer query"
+                    required
+                ></textarea>
+
+                <button id="send-button" type="submit">
+                    Send message
+                </button>
+
+            </form>
+
+            <p class="disclaimer">
+                Local demonstration using synthetic business data.
+            </p>
+
+        </section>
+
+        <!-- EXECUTION INSPECTOR -->
+        <aside class="inspector">
+
+            <span class="eyebrow">EXECUTION INSPECTOR</span>
+
+            <h2>Latest run</h2>
+
+            <div class="metrics">
+
+                <div class="metric">
+                    <span>Delegations</span>
+                    <strong id="delegations">0</strong>
+                </div>
+
+                <div class="metric">
+                    <span>Iterations</span>
+                    <strong id="iterations">0</strong>
+                </div>
+
+                <div class="metric">
+                    <span>Response time</span>
+                    <strong id="latency">—</strong>
+                </div>
+
+            </div>
+
+            <h3>Worker outcomes</h3>
+
+            <div id="workers" class="worker-list">
+                No investigations yet.
+            </div>
+
+            <hr>
+
+            <h3>Guardrails</h3>
+
+            <div id="input-status">
+                No request yet.
+            </div>
+
+            <p>Input PII</p>
+            <div id="input-pii">—</div>
+
+            <p>Output PII</p>
+            <div id="output-pii">—</div>
+
+            <p>Stop reason</p>
+            <div id="stop-reason">—</div>
+
+        </aside>
+
+    </main>
+
+</body>
+
+</html>

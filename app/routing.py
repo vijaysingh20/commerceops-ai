@@ -191,7 +191,7 @@ def reject_input_node(state: SupportState) -> dict:
 
     response = (
         "I couldn't process the request. "
-        "Please submit a valid e-commerce support query. "
+        "Please submit a valid e-commerce support query "
         "without unnecessary personal information."
     )
 

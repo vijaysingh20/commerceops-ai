@@ -105,7 +105,7 @@ def prepare_assignments(
 
         if (
             not checked.allowed
-            or not checked.sanitized_test.strip()
+            or not checked.sanitized_text.strip()
         ):
             raise ValueError(
                 "invalid_task"
@@ -129,10 +129,10 @@ def make_planner_node(planner, check):
     ) -> dict:
 
         try:
-            plan = planner.invoke({
+            plan = planner.invoke([
                 ("system", PLANNER_PROMPT),
                 ("human", state["query"])
-            })
+            ])
 
         except Exception:
             return {
