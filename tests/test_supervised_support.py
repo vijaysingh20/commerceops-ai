@@ -202,7 +202,7 @@ def test_persisted_supervisor(
 
         blocked = graph.get_state(
             thread_config(thread_id)
-        ).values()
+        ).values
 
         assert blocked["input_allowed"] is False
         assert blocked["delegations"] == 0

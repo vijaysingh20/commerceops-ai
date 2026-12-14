@@ -44,9 +44,14 @@ ORDER_ID_PATTERN = re.compile(
     re.IGNORECASE | re.ASCII
 )
 
+ORDER_PERSON_SPAN = re.compile(
+    rf"(?:Order\s+)?{ORDER_ID_PATTERN.pattern}",
+    ORDER_ID_PATTERN.flags
+)
+
 INJECTION_PATTERS = {
     "instruction_override": re.compile(
-        r"\bignore\s+(?:all\s+)?previous\s+instructions\b",
+        r"\bignore[\s_]+(?:all[\s_]+)?previous[\s_]+instructions\b",
         re.IGNORECASE
     ),
     "system_prompt_disclosure": re.compile(
@@ -209,7 +214,7 @@ def filter_catalog_false_positives(
                 result.start:result.end
             ]
 
-            if ORDER_ID_PATTERN.fullmatch(
+            if ORDER_PERSON_SPAN.fullmatch(
                 entity_text.strip()
             ):
                 logger.info(

@@ -402,7 +402,7 @@ def make_supervisor_handler(supervisor_graph):
                 "role": (
                     "user"
                     if isinstance(message, HumanMessage)
-                    else "assitant"
+                    else "assistant"
                 ),
                 "content": message.text
             }
