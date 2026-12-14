@@ -73,6 +73,7 @@ FindingStatus = Literal[
 class Finding(TypedDict):
     worker: str
     task: str
+    task_id: NotRequired[int]
     observation: str
     status: FindingStatus
     iterations: int | None

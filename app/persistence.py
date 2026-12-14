@@ -9,7 +9,7 @@ from app.guardrails import check_input
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 
-DB_PATH = PROJECT_ROOT / "data" / "checkpoints_stage8.db"
+DB_PATH = PROJECT_ROOT / "data" / "checkpoints_stage9.db"
 
 
 @contextmanager
@@ -42,7 +42,8 @@ def thread_config(thread_id: str) -> dict:
         "configurable": {
             "thread_id": thread_id
         },
-        "recursion_limit": 30
+        "recursion_limit": 30,
+        "max_concurrency": 3
     }
 
 

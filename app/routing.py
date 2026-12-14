@@ -32,6 +32,7 @@ from app.supervisor import (
     Finding,
     build_supervisor_graph
 )
+from app.hybrid import build_hybrid_graph
 
 
 load_dotenv()
@@ -555,9 +556,13 @@ def build_support_builder(specialist_model):
 
     return builder
 
-def build_supervised_support_builder(llm):
+def build_supervised_support_builder(
+    llm,
+    *,
+    orchestration_builder=build_supervisor_graph
+):
 
-    supervisor_graph = build_supervisor_graph(llm)
+    supervisor_graph = orchestration_builder(llm)
 
     builder = StateGraph(SupportState)
 
@@ -629,6 +634,9 @@ def build_supervised_support_builder(llm):
     return builder
 
 
-builder = build_supervised_support_builder(llm)
+builder = build_supervised_support_builder(
+    llm,
+    orchestration_builder=build_hybrid_graph
+)
 
 graph = builder.compile()
