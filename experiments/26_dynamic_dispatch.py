@@ -70,20 +70,20 @@ def planner_mode(state: DispatchState) -> dict:
     if (
         "stock" in query or "warranty" in query
     ):
-        assignments.append(
+        assignments.append({
             "task_id": len(assignments) + 1,
             "worker": "product",
             "task": "Investigate product information."
-        )
+        })
 
     if (
         "fraud" in query or "unauthorized" in query
     ):
-        assignments.append(
+        assignments.append({
             "task_id": len(assignments) + 1,
             "worker": "fraud",
             "task": "Investigate payment risk."
-        )
+        })
 
     print(
         "[PLANNER] Assignments:", len(assignments)
