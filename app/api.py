@@ -94,7 +94,7 @@ class ChatMessage(BaseModel):
     content: str
 
 
-class ConversationReponse(BaseModel):
+class ConversationResponse(BaseModel):
 
     thread_id: str
     messages: list[ChatMessage]
@@ -182,7 +182,7 @@ def run(request: TicketRequest):
 
 @app.get(
     "/api/threads/{thread_id}",
-    response_model=ConversationReponse
+    response_model=ConversationResponse
 )
 def get_conversation(thread_id: str):
 
@@ -242,7 +242,7 @@ def get_conversation(thread_id: str):
             state
         )
 
-    return ConversationReponse(
+    return ConversationResponse(
         thread_id=thread_id,
         messages=messages,
         latest_run=latest_run,

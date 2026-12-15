@@ -7,7 +7,7 @@ const statusElement = document.getElementById("status");
 const resumeInput = document.getElementById("resume-thread");
 const resumeButton = document.getElementById("resume-button");
 
-const STORAGE_KEY = "commereceops_thread_id";
+const STORAGE_KEY = "commerceops_thread_id";
 
 
 let threadId = "";
@@ -255,7 +255,7 @@ queryInput.addEventListener("keydown", event => {
 
 async function restoreConversation(requestedThread) {
 
-    requestThread = requestedThread.trim();
+    requestedThread = requestedThread.trim();
 
     if (!requestedThread || isRunning) {
         return;
@@ -278,7 +278,7 @@ async function restoreConversation(requestedThread) {
 
         if (!response.ok) {
             
-            if(response.status === 400) {
+            if(response.status === 404) {
                 throw new Error("Conversation not found");
             }
             throw new Error(`HTTP ${response.status}`);
