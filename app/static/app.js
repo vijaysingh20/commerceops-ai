@@ -4,6 +4,10 @@ const queryInput = document.getElementById("query");
 const sendButton = document.getElementById("send-button");
 const newChatButton = document.getElementById("new-chat");
 const statusElement = document.getElementById("status");
+const resumeInput = document.getElementById("resume-thread");
+const resumeButton = document.getElementById("resume-button");
+
+const STORAGE_KEY = "commereceops_thread_id";
 
 
 let threadId = "";
@@ -48,6 +52,13 @@ function newConversation() {
 
     threadId = crypto.randomUUID();
 
+    sessionStorage.setItem(
+        STORAGE_KEY,
+        threadId
+    );
+
+    resumeInput.value = threadId;
+
     document.getElementById("thread-id").textContent = threadId;
 
     messages.replaceChildren();
@@ -74,7 +85,9 @@ function updateInspector(data, elapsed) {
         data.iterations ?? 0;
 
     document.getElementById("latency").textContent =
-        `${elapsed.toFixed(2)}s`;
+        elapsed === null
+            ? "—"
+            : `${elapsed.toFixed(2)}s`;
 
     document.getElementById("input-status").textContent =
         data.input_allowed === true
@@ -153,6 +166,7 @@ async function sendMessage(event) {
     sendButton.disabled = true;
     newChatButton.disabled = true;
     queryInput.disabled = true;
+    resumeButton.disabled = true;
 
     addMessage("user", query);
     queryInput.value = "";
@@ -164,26 +178,10 @@ async function sendMessage(event) {
     const started = performance.now();
 
     try {
-        const response = await fetch("/api/run", {
-            method: "POST",
-            headers: {
-                "Content-Type": "application/json"
-            },
-            body: JSON.stringify({
-                thread_id: threadId,
-                query: query
-            })
-        });
+        const data = await streamRun(query);
 
-        if (!response.ok) {
-            throw new Error(
-                `HTTP error: ${response.status}`
-            );
-        }
-
-        const data = await response.json();
-
-        const elapsed = (performance.now() - started) / 1000;
+        const elapsed =
+            (performance.now() - started) / 1000;
 
         addMessage("assistant", data.response);
 
@@ -200,16 +198,17 @@ async function sendMessage(event) {
 
         addMessage(
             "assistant",
-            "Unable to retrieve a response: " +
-            "Please check the server and try again."
+            "Unable to complete the investigation. " +
+            "Please check the server."
         );
 
         statusElement.textContent = "Request failed";
     } finally {
         isRunning = false;
-        
+
         sendButton.disabled = false;
         newChatButton.disabled = false;
+        resumeButton.disabled = false;
         queryInput.disabled = false;
 
         queryInput.focus();
@@ -254,4 +253,192 @@ queryInput.addEventListener("keydown", event => {
     }
 })
 
-newConversation();
+async function restoreConversation(requestedThread) {
+
+    requestThread = requestedThread.trim();
+
+    if (!requestedThread || isRunning) {
+        return;
+    };
+
+    isRunning = true;
+
+    sendButton.disabled = true;
+    newChatButton.disabled = true;
+    resumeButton.disabled = true;
+    queryInput.disabled = true;
+
+    statusElement.textContent = "Loading conversation..."
+
+    try {
+
+        const response = await fetch(
+            `/api/threads/${encodeURIComponent(requestedThread)}`
+        )
+
+        if (!response.ok) {
+            
+            if(response.status === 400) {
+                throw new Error("Conversation not found");
+            }
+            throw new Error(`HTTP ${response.status}`);
+        }
+
+        const data = await response.json();
+
+        threadId = data.thread_id;
+
+        sessionStorage.setItem(
+            STORAGE_KEY,
+            threadId
+        );
+
+        resumeInput.value = threadId;
+
+        document.getElementById("thread-id").textContent = threadId;
+
+        messages.replaceChildren();
+
+        resetInspector();
+
+        if (data.has_summary) {
+            addMessage(
+                "assistant",
+                "Earlier conversation turns have been " +
+                "summarized. Showing retained messages."
+            );
+        }
+
+        for (const message of data.messages) {
+            addMessage(
+                message.role,
+                message.content
+            );
+        }
+
+        if (data.latest_run) {
+            updateInspector(data.latest_run, null)
+        }
+
+        queryInput.value = "";
+
+        statusElement.textContent = "Conversation restored";
+    
+    } catch (error) {
+        statusElement.textContent = error.message;
+    
+    } finally {
+        isRunning = false;
+
+        sendButton.disabled = false;
+        newChatButton.disabled = false;
+        resumeButton.disabled = false;
+        queryInput.disabled = false;
+    }
+}
+
+async function streamRun(query) {
+
+    const response = await fetch("/api/stream", {
+        method: "POST",
+        headers: {
+            "Content-Type": "application/json"
+        },
+        body: JSON.stringify({
+            thread_id: threadId,
+            query: query
+        })
+    });
+
+    if (!response.ok) {
+        throw new Error(`HTTP ${response.status}`);
+    }
+
+    if (!response.body) {
+        throw new Error("Streaming unavailable");
+    }
+
+    const reader = response.body.getReader();
+
+    const decoder = new TextDecoder();
+
+    let buffer = "";
+
+    let finalData = "";
+
+    const labels = {
+        ingress: "Input validation completed",
+        validate: "Request accepted",
+        manage_context: "Conversation context prepared",
+        supervisor_handler: "Investigations completed",
+        reject_input: "Request rejected",
+        egress: "Output validation completed"
+    };
+
+    try {
+        while(true) {
+            const {done, value} = await reader.read();
+
+            buffer += decoder.decode(
+                value,
+                { stream: !done }
+            );
+
+            const lines = buffer.split("\n");
+            buffer = lines.pop();
+
+            for (const line of lines) {
+                if(!line.trim()) {
+                    continue;
+                }
+
+                const event = JSON.parse(line);
+
+                if (event.type === "progress") {
+                    statusElement.textContent = 
+                        labels[event.node] ??
+                        `Completed: ${event.node}`;
+                } else if (event.type === "final") {
+                    finalData = event.data;
+                } else if (event.type === "error") {
+                    throw new Error(event.message);
+                }
+            }
+
+            if (done) {
+                break;
+            }
+        }
+
+        if (buffer.trim() || !finalData) {
+            throw new Error("Incomplete response stream");
+        }
+        return finalData;
+    
+    } finally {
+        reader.releaseLock();
+    }
+}
+
+resumeButton.addEventListener(
+    "click",
+    () => restoreConversation(resumeInput.value)
+);
+
+const savedThread =
+    sessionStorage.getItem(STORAGE_KEY);
+
+if (savedThread) {
+
+    threadId = savedThread;
+
+    document.getElementById("thread-id").textContent = threadId;
+
+    resumeInput.value = threadId;
+
+    restoreConversation(savedThread);
+
+} else {
+
+    newConversation();
+}

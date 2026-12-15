@@ -354,3 +354,17 @@ textarea {
         padding: 15px;
     }
 }
+
+#resume-thread {
+    width: 100%;
+    padding: 10px;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    font: inherit;
+    font-size: 12px;
+    margin-bottom: 10px;
+}
+
+#resume-button {
+    width: 100%;
+}
